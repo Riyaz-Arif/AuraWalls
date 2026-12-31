@@ -1,27 +1,69 @@
-      - name: Build APK
+name: Build AuraWalls APK
+
+on: [push, workflow_dispatch]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Find and Extract ZIP
+        shell: bash
+        run: |
+          set -e
+          ZIP_FILE=$(find . -type f -iname "*.zip" \
+            -not -path "./.git/*" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP not found!"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+      - name: Fix Java and Build APK
         shell: bash
         run: |
           set -e
 
-          cd extracted/AuraWalls
+          PROJECT_DIR=$(find extracted -name settings.gradle \
+            -printf '%h\n' | head -n 1)
 
-          # Fix invalid Java escape in License.java
-          python3 - <<'PY'
-          from pathlib import Path
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Android project not found!"
+            exit 1
+          fi
 
-          file = Path("app/src/main/java/com/aurawalls/app/License.java")
-          code = file.read_text()
+          cd "$PROJECT_DIR"
 
-          code = code.replace(
-              'split("\\.")',
-              'split("\\\\.")'
-          )
-
-          file.write_text(code)
-          print("License.java escape fixed")
-          PY
+          # Fix License.java invalid escape
+          python3 -c 'from pathlib import Path; p=Path("app/src/main/java/com/aurawalls/app/License.java"); s=p.read_text(); s=s.replace(chr(92)+".", chr(92)*2+"."); p.write_text(s)'
 
           gradle assembleDebug --stacktrace
 
           cp app/build/outputs/apk/debug/app-debug.apk \
             "$GITHUB_WORKSPACE/AuraWalls.apk"
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          files: AuraWalls.apk
